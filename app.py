@@ -1,10 +1,29 @@
 import os
 import json
-import urllib.request
-import urllib.error
-from flask import Flask, request, jsonify, send_from_directory
+import html
+from datetime import datetime, timezone
+from functools import wraps
+from flask import Flask, request, jsonify, send_from_directory, Response
+import psycopg
 
 app = Flask(__name__, static_folder=".", static_url_path="")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+
+def db():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is not configured")
+    return psycopg.connect(DATABASE_URL, connect_timeout=10)
+
+def init_db():
+    with db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS answers (
+                id BIGSERIAL PRIMARY KEY,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                answers JSONB NOT NULL
+            )
+        """)
 
 @app.get("/")
 def home():
@@ -20,44 +39,47 @@ def submit():
     answers = data.get("answers")
     if not isinstance(answers, dict) or set(answers.keys()) != {"1", "2", "3", "4"}:
         return jsonify({"error": "invalid answers"}), 400
-
-    token = os.environ.get("BOT_TOKEN")
-    chat_id = os.environ.get("OWNER_CHAT_ID")
-    if not token or not chat_id:
-        return jsonify({"error": "Telegram bot is not configured yet"}), 503
-
-    labels = {
-        "1": "Қаҳва ва сайр",
-        "2": "Учрашув вақти",
-        "3": "Учрашувдаги хоҳиши",
-        "4": "Учрашув ҳақидаги фикри",
-    }
-    lines = ["💌 Осиёнинг жавоблари:"]
-    for key in ("1", "2", "3", "4"):
-        value = str(answers.get(key, "—"))[:300]
-        lines.append(f"{labels[key]}: {value}")
-    lines.append("")
-    lines.append("Осиё жавобларини Telegram орқали юборишга розилик берди.")
-
-    payload = json.dumps({
-        "chat_id": chat_id,
-        "text": "\n".join(lines)
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    if not all(isinstance(answers[k], str) and len(answers[k]) <= 300 for k in ("1","2","3","4")):
+        return jsonify({"error": "invalid answer values"}), 400
     try:
-        with urllib.request.urlopen(req, timeout=12) as response:
-            result = json.loads(response.read().decode("utf-8"))
-        if not result.get("ok"):
-            return jsonify({"error": "Telegram rejected the message"}), 502
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return jsonify({"error": "Telegram delivery failed"}), 502
+        init_db()
+        with db() as conn:
+            conn.execute("INSERT INTO answers (answers) VALUES (%s)", (json.dumps(answers, ensure_ascii=False),))
+    except Exception:
+        app.logger.exception("Could not save submitted answers")
+        return jsonify({"error": "Could not save answers"}), 503
+    return jsonify({"saved": True})
 
-    return jsonify({"sent": True})
+def require_admin(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        auth = request.authorization
+        if not ADMIN_PASSWORD or not auth or auth.username != "owner" or auth.password != ADMIN_PASSWORD:
+            return Response("Admin login required", 401, {"WWW-Authenticate": 'Basic realm="Private answers"'})
+        return fn(*args, **kwargs)
+    return wrapper
+
+@app.get("/admin")
+@require_admin
+def admin():
+    init_db()
+    with db() as conn:
+        rows = conn.execute("SELECT id, created_at, answers FROM answers ORDER BY id DESC LIMIT 100").fetchall()
+    labels = {"1":"Қаҳва ва сайр","2":"Учрашув вақти","3":"Учрашувдаги хоҳиши","4":"Учрашув ҳақидаги фикри"}
+    parts = [
+        "<!doctype html><html lang='uz'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>",
+        "<title>Осиё — жавоблар</title><body style='font-family:system-ui;max-width:760px;margin:35px auto;padding:0 16px;background:#fff8f5;color:#432b36'>",
+        "<h1>Осиёнинг жавоблари</h1><p>Охирги 100 та жавоб.</p>"
+    ]
+    if not rows:
+        parts.append("<p>Ҳозирча жавоблар йўқ.</p>")
+    for rid, created, answers in rows:
+        parts.append(f"<section style='background:white;border-radius:16px;padding:18px;margin:14px 0'><small>#{rid} · {created.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}</small>")
+        for k in ("1","2","3","4"):
+            parts.append(f"<p><b>{html.escape(labels[k])}:</b> {html.escape(str(answers.get(k,'—')))}</p>")
+        parts.append("</section>")
+    parts.append("</body></html>")
+    return "".join(parts)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
