@@ -71,7 +71,9 @@ button:disabled{opacity:.4;cursor:not-allowed}
       <button class="choice" onclick="pick(this)">🤔 Аввал бироз кўпроқ гаплашсак</button>
       <button class="choice" onclick="pick(this)">🌷 Ҳозирча йўқ, раҳмат</button>
     </div>
-    <div class="actions"><button class="secondary" onclick="prev()">Орқага</button><button class="primary" onclick="showResult()" disabled>Жавобларни кўриш 💗</button></div>
+    <label style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin-top:18px;font-size:14px;line-height:1.5;color:#795468"><input id="consent" type="checkbox" onchange="updateSubmit()" style="margin-top:4px"> Жавобларим сайт эгасига Telegram орқали юборилишига розиман.</label>
+    <div class="actions"><button class="secondary" onclick="prev()">Орқага</button><button class="primary" id="sendBtn" onclick="showResult()" disabled>Жавобларни юбориш 💗</button></div>
+    <p class="small">Розилик бермасанг, жавоблар ҳеч қаерга юборилмайди.</p>
   </section>
   <section class="step" id="finish">
     <h1 id="endTitle">Раҳмат! 💗</h1>
@@ -91,8 +93,9 @@ const labels={1:"Бўш вақт",2:"Учрашув вақти",3:"Суҳбат"
 function render(){steps.forEach((s,i)=>s.classList.toggle('active',i===current));document.getElementById('bar').style.width=(current===0?0:current===5?100:((current)/4)*100)+'%';}
 function next(){if(current<4){current++;render();}}
 function prev(){if(current>1){current--;render();}}
-function pick(btn){const section=btn.closest('.step');section.querySelectorAll('.choice').forEach(b=>b.classList.remove('selected'));btn.classList.add('selected');const n=Number(section.dataset.question);answers[n]=btn.textContent.trim();const nextBtn=section.querySelector('.primary');if(nextBtn)nextBtn.disabled=false;}
-function showResult(){current=5;render();const yes=answers[4].includes('Ҳа');const maybe=answers[4].includes('Аввал');document.getElementById('endTitle').textContent=yes?'Унда келишдик! 💗':maybe?'Шошилмаймиз 😊':'Очиқ жавобинг учун раҳмат 🌷';document.getElementById('endText').textContent=yes?'Осиё, жуда хурсанд бўлдим! Қолганини биргаликда келишамиз.':maybe?'Албатта, аввал бемалол суҳбатлашамиз.':'Ҳечқиси йўқ. Қарорингни ҳурмат қиламан.';document.getElementById('summary').innerHTML=Object.keys(labels).map(k=>'<b>'+labels[k]+':</b> '+escapeHtml(answers[k]||'—')).join('<br><br>');}
+function pick(btn){const section=btn.closest('.step');section.querySelectorAll('.choice').forEach(b=>b.classList.remove('selected'));btn.classList.add('selected');const n=Number(section.dataset.question);answers[n]=btn.textContent.trim();const nextBtn=section.querySelector('.primary');if(n===4)updateSubmit();else if(nextBtn)nextBtn.disabled=false;}
+function updateSubmit(){const ok=!!answers[4]&&document.getElementById('consent').checked;document.getElementById('sendBtn').disabled=!ok;}
+async function showResult(){if(!document.getElementById('consent').checked)return;const btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Юборилмоқда...';try{const response=await fetch('/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers})});if(!response.ok)throw new Error('send failed');}catch(e){btn.disabled=false;btn.textContent='Қайта уриниш';alert('Жавобларни юбориб бўлмади. Илтимос, бироздан кейин қайта уриниб кўр.');return;}current=5;render();const yes=answers[4].includes('Ҳа');const maybe=answers[4].includes('Аввал');document.getElementById('endTitle').textContent=yes?'Унда келишдик! 💗':maybe?'Шошилмаймиз 😊':'Очиқ жавобинг учун раҳмат 🌷';document.getElementById('endText').textContent=yes?'Осиё, жуда хурсанд бўлдим! Қолганини биргаликда келишамиз.':maybe?'Албатта, аввал бемалол суҳбатлашамиз.':'Ҳечқиси йўқ. Қарорингни ҳурмат қиламан.';document.getElementById('summary').innerHTML=Object.keys(labels).map(k=>'<b>'+labels[k]+':</b> '+escapeHtml(answers[k]||'—')).join('<br><br>');document.getElementById('copied').textContent='Жавоблар Telegram орқали юборилди.';}
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 async function copyAnswers(){const text='Менинг жавобларим:\n'+Object.keys(labels).map(k=>labels[k]+': '+(answers[k]||'—')).join('\n');try{await navigator.clipboard.writeText(text);document.getElementById('copied').textContent='Нусхаланди! Энди хабар қилиб юборишинг мумкин.';}catch(e){document.getElementById('copied').textContent=text;}}
 </script>
